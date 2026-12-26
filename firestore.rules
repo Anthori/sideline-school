@@ -1,0 +1,36 @@
+rules_version = '2';
+// Sideline School: Firestore rules (paste into Firebase console > Firestore Database > Rules, then Publish)
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function me(uid) { return signedIn() && request.auth.uid == uid; }
+
+    // Cloud save: private to each person (their own phone's anonymous sign-in).
+    match /data/users/{uid}/{rest=**} {
+      allow read, delete: if me(uid);
+      allow create, update: if me(uid)
+        && request.resource.data.keys().hasOnly(['j', 't'])
+        && request.resource.data.j is string && request.resource.data.j.size() < 900000;
+    }
+
+    // Shared by code: live game, staff room, Formation Lab remote and show screen, team sync.
+    // The room id is a hash of the code, so only people who know the code can open it.
+    // Nobody can list rooms. Everyone can only write their own document inside a room.
+    match /{col}/{room}/m/{uid} {
+      function sharedCol() { return col in ['x_live', 'x_staff', 'x_flshow', 'x_flrc', 'x_team', 'x_tm']; }
+      function goodRoom() { return room.matches('^[0-9a-f]{40}$'); }
+      allow get: if signedIn() && sharedCol() && goodRoom();
+      allow list: if signedIn() && sharedCol() && goodRoom() && request.query.limit <= 50;
+      allow delete: if me(uid) && sharedCol() && goodRoom();
+      allow create, update: if me(uid) && sharedCol() && goodRoom()
+        && (
+          (request.resource.data.keys().hasOnly(['iv', 'ct', 't'])
+            && request.resource.data.iv is string && request.resource.data.iv.size() <= 24
+            && request.resource.data.ct is string && request.resource.data.ct.size() < 900000)
+          ||
+          (col == 'x_tm' && request.resource.data.keys().hasOnly(['j', 't'])
+            && request.resource.data.j is string && request.resource.data.j.size() < 900000)
+        );
+    }
+  }
+}
